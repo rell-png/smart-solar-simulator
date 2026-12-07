@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	<title>Panel Surya Pintar</title>
+	<style>
+		body { margin: 0; overflow: hidden; background: #FFF; font-family: system-ui, sans-serif; }
+		#hud {
+			position: fixed; top: 12px; left: 12px; z-index: 10;
+			background: rgba(15, 23, 42, 0.88); color: #f8fafc;
+			padding: 12px 14px; border-radius: 10px; width: 270px;
+			backdrop-filter: blur(6px); font-size: 12px;
+		}
+		#hud h3 { margin: 0 0 8px 0; font-size: 14px; color: #38bdf8; }
+		.row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+		button {
+			background: #334155; color: #f8fafc; border: 1px solid #475569;
+			border-radius: 6px; padding: 5px 8px; cursor: pointer; font-size: 11px;
+		}
+		button:hover { background: #475569; }
+		button.active { background: #0284c7; border-color: #38bdf8; font-weight: 600; }
+		button.cycle-on { background: #059669; border-color: #34d399; font-weight: 600; }
+		#sun-pad-wrap {
+			display: flex; align-items: center; gap: 10px; margin-bottom: 8px;
+		}
+		#sun-pad {
+			position: relative; width: 104px; height: 104px; flex-shrink: 0;
+			border-radius: 8px; cursor: crosshair; touch-action: none;
+			background: linear-gradient(135deg, #fef08a 0%, #38bdf8 55%, #1e293b 100%);
+			border: 1px solid #64748b;
+		}
+		#sun-pad::before, #sun-pad::after {
+			content: ""; position: absolute; background: rgba(255,255,255,0.25); pointer-events: none;
+		}
+		#sun-pad::before { left: 50%; top: 0; bottom: 0; width: 1px; }
+		#sun-pad::after { top: 50%; left: 0; right: 0; height: 1px; }
+		#sun-dot {
+			position: absolute; width: 14px; height: 14px; border-radius: 50%;
+			background: #facc15; border: 2px solid #0f172a;
+			box-shadow: 0 0 8px #fde047; transform: translate(-50%, -50%);
+			pointer-events: none; left: 50%; top: 50%;
+		}
+		#ldr-readout { font-size: 10.5px; color: #e2e8f0; line-height: 1.4; }
+		#status { color: #cbd5e1; line-height: 1.45; border-top: 1px solid #334155; padding-top: 6px; }
+	</style>
+	<script type="importmap">
+	{
+		"imports": {
+			"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", 
+			"three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+		}
+	}
+	</script>
+</head>
+<body>
+	<div id="hud">
+		<h3>Panel Surya Pintar</h3>
+		<div class="row" id="mode-buttons">
+			<button data-mode="MODE_MORNING_CLEAN" class="active">Morning Clean</button>
+			<button data-mode="MODE_TRACKING">Tracking</button>
+			<button data-mode="MODE_STOW_WEATHER">Weather Stow</button>
+			<button data-mode="MODE_STOW_NIGHT">Night Stow</button>
+		</div>
+		<div class="row">
+			<button id="day-night-toggle">Day/Night Cycle: OFF</button>
+		</div>
+		<div id="sun-pad-wrap">
+			<div id="sun-pad" title="Drag to move the sun">
+				<div id="sun-dot"></div>
+			</div>
+			<div id="ldr-readout">Drag sun dot<br>TL: 500 | TR: 500<br>BL: 500 | BR: 500</div>
+		</div>
+		<div class="row" id="sun-buttons">
+			<button data-sun="CENTER">Center</button>
+			<button data-sun="TOP_LEFT">Top-Left</button>
+			<button data-sun="BOTTOM_RIGHT">Bottom-Right</button>
+		</div>
+		<div id="status">Initializing...</div>
+	</div>
+
+	<script type="module">
+		import * as THREE from "three";
+		import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+		import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
+		
+		const scene = new THREE.Scene();
+		const dayBg = new THREE.Color(0x87ceeb);
+		const nightBg = new THREE.Color(0x091124);
+		const rainBg = new THREE.Color(0x475569);
+
+		scene.background = dayBg.clone();
+		scene.fog = new THREE.Fog(0x87ceeb, 45, 185);
+
+		const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
+		camera.position.set(0, 32, 52);
+		
+		const renderer = new THREE.WebGLRenderer({ antialias: true });
+		renderer.setSize(window.innerWidth, window.innerHeight);
+		document.body.appendChild(renderer.domElement);
+
+		const controls = new OrbitControls(camera, renderer.domElement);
+		controls.enableDamping = true;
+		controls.target.set(0, 22, 0);
+
+		const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+		scene.add(ambientLight);
+
+		const sunLight = new THREE.DirectionalLight(0xffffff, 1.4);
+		sunLight.position.set(8, 16, 10);
+		scene.add(sunLight);
+
+		const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x3f7d20, 0.8);
+		scene.add(hemiLight);
+		
+		const groundMat = new THREE.MeshStandardMaterial({ color: 0x3f7d20, roughness: 1.0 });
+		const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), groundMat);
+		ground.rotation.x = -Math.PI / 2;
+		scene.add(ground);
+		
+		const loader = new OBJLoader();
+		const baseMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.25, metalness: 0.75 });
+		
+		function loadTrackerPart(url, material, options = {}) {
+			const { scale = 1, fitHeight = null, groundY = null, position = null, onLoad = null } = options;
+
+			loader.load(url, (obj) => {
+				obj.rotation.x = -Math.PI / 2;
+				obj.traverse((child) => {
+					if (child.isMesh) child.material = material;
+				});
+
+				if (scale !== 1) obj.scale.setScalar(scale);
+
+				if (fitHeight) {
+					const box = new THREE.Box3().setFromObject(obj);
+					const maxDim = Math.max(...box.getSize(new THREE.Vector3()).toArray());
+					if (maxDim > 0) obj.scale.setScalar(fitHeight / maxDim);
+				}
+
+				if (groundY !== null) {
+					const box = new THREE.Box3().setFromObject(obj);
+					obj.position.y += groundY - box.min.y;
+				}
+
+				if (position) {
+					obj.position.set(position[0], position[1], position[2]);
+				}
+				
+				scene.add(obj);
+				if (onLoad) onLoad(obj);
+			});
+		}
+
+		let topGearObj = null;
+		let shaftGearObj = null;
+		let boxFrameObj = null;
+		let baseFramePos = null;
+		let baseFrameQuat = null;
+		
+		loadTrackerPart("./base_assembly.obj", baseMat, { fitHeight: 30, groundY: 0 });
+		loadTrackerPart("./top_gear.obj", baseMat, { scale: 0.1, position: [0, 30, 0], onLoad: (obj) => { topGearObj = obj; } });
+		loadTrackerPart("./shaft_gear.obj", baseMat, { scale: 0.1, position: [-5.8, 27.7, 0], onLoad: (obj) => { shaftGearObj = obj; shaftGearObj.rotation.z = 1; } });
+
+		const bodyMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.5 });
+		const rodMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.25 });
+
+		// Outer main tilt actuator
+		const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 16);
+		cylGeo.translate(0, 0.5, 0);
+		const actuatorBody = new THREE.Mesh(cylGeo, bodyMat);
+		const actuatorRod = new THREE.Mesh(cylGeo, rodMat);
+		scene.add(actuatorBody, actuatorRod);
+
+		const pivotPoint = new THREE.Vector3(0, 31.6, 0);
+		function rotateAroundPoint(obj, point, axis, angle) {
+			obj.position.sub(point);
+			obj.position.applyAxisAngle(axis, angle);
+			obj.position.add(point);
+			obj.rotateOnWorldAxis(axis, angle);
+		}
+
+		// --- 4 PANELS MOUNTED ON 4 X-SCISSOR LINKAGES (8 BARS) + INNER ACTUATOR ---
+		const panelAssembly = new THREE.Group();
+		const panelMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, metalness: 0.45, roughness: 0.3 });
+		const panelTrimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.35 });
+		const linkageMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.7, roughness: 0.25 });
+
+		const barLength = 8.2;
+		const barGeo = new THREE.BoxGeometry(0.5, barLength, 0.75);
+		const panelGeo = new THREE.BoxGeometry(11.5, 0.4, 7.2);
+		const borderGeo = new THREE.BoxGeometry(11.9, 0.3, 7.6);
+
+		const scissorConfigs = [
+			{ x: -12.5, z: -3.2, panelX:  6.0 },
+			{ x: -12.5, z:  3.2, panelX:  6.0 },
+			{ x:  12.5, z: -3.2, panelX: -6.0 },
+			{ x:  12.5, z:  3.2, panelX: -6.0 }
+		];
+
+		const scissors = [];
+
+		scissorConfigs.forEach((cfg) => {
+			const xPivot = new THREE.Group();
+			xPivot.position.set(cfg.x, 1.6, cfg.z);
+
+			const armA = new THREE.Mesh(barGeo, linkageMat);
+			const armB = new THREE.Mesh(barGeo, linkageMat);
+
+			const panelHolder = new THREE.Group();
+			const solarCell = new THREE.Mesh(panelGeo, panelMat);
+			const frameBorder = new THREE.Mesh(borderGeo, panelTrimMat);
+			frameBorder.position.y = -0.15;
+
+			panelHolder.add(solarCell, frameBorder);
+			panelHolder.position.set(cfg.panelX, 0.45, 0);
+			panelHolder.rotation.x = 0;
+			armA.add(panelHolder);
+
+			xPivot.add(armA, armB);
+			panelAssembly.add(xPivot);
+			scissors.push({ xPivot, armA, armB, panelHolder });
+		});
+
+		// --- STATIC CLEANING NOZZLES + WATER SPRAY PARTICLES ---
+		const nozzleGroup = new THREE.Group();
+		const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
+		const tipMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.5, roughness: 0.2 });
+		const nozzleGeo = new THREE.CylinderGeometry(0.28, 0.42, 1.2, 12);
+		const tipGeo = new THREE.ConeGeometry(0.32, 0.55, 12);
+
+		const nozzleOriginsLocal = [
+			new THREE.Vector3(-12, 4.2, -7.5),
+			new THREE.Vector3(  0, 4.2, -7.5),
+			new THREE.Vector3( 12, 4.2, -7.5)
+		];
+
+		nozzleOriginsLocal.forEach((pos) => {
+			const nUnit = new THREE.Group();
+			const bodyMesh = new THREE.Mesh(nozzleGeo, nozzleMat);
+			const tipMesh = new THREE.Mesh(tipGeo, tipMat);
+			tipMesh.position.y = -0.8;
+			tipMesh.rotation.x = Math.PI;
+			nUnit.add(bodyMesh, tipMesh);
+			nUnit.position.copy(pos);
+			nUnit.rotation.x = 0.65;
+			nozzleGroup.add(nUnit);
+		});
+		panelAssembly.add(nozzleGroup);
+
+		// Water spray droplets for Morning Clean
+		const sprayCount = 240;
+		const sprayPositions = new Float32Array(sprayCount * 3);
+		const sprayVelocities = new Float32Array(sprayCount * 3);
+
+		function resetSprayParticle(i, streamIdx) {
+			const origin = nozzleOriginsLocal[streamIdx % nozzleOriginsLocal.length];
+			sprayPositions[i * 3]     = origin.x + (Math.random() - 0.5) * 0.9;
+			sprayPositions[i * 3 + 1] = origin.y - 0.6;
+			sprayPositions[i * 3 + 2] = origin.z + (Math.random() - 0.5) * 0.5;
+
+			sprayVelocities[i * 3]     = (Math.random() - 0.5) * 0.12;
+			sprayVelocities[i * 3 + 1] = -(0.22 + Math.random() * 0.14);
+			sprayVelocities[i * 3 + 2] = 0.28 + Math.random() * 0.16;
+		}
+
+		for (let i = 0; i < sprayCount; i++) {
+			resetSprayParticle(i, i);
+			sprayPositions[i * 3 + 1] -= Math.random() * 4.5;
+			sprayPositions[i * 3 + 2] += Math.random() * 5.0;
+		}
+
+		const sprayGeo = new THREE.BufferGeometry();
+		sprayGeo.setAttribute("position", new THREE.BufferAttribute(sprayPositions, 3));
+		const sprayMat = new THREE.PointsMaterial({
+			color: 0x7dd3fc,
+			size: 0.42,
+			transparent: true,
+			opacity: 0.85
+		});
+		const sprayPoints = new THREE.Points(sprayGeo, sprayMat);
+		sprayPoints.visible = false;
+		panelAssembly.add(sprayPoints);
+
+		// --- RAIN PARTICLES FOR WEATHER STOW ---
+		const rainCount = 900;
+		const rainPositions = new Float32Array(rainCount * 3);
+		for (let i = 0; i < rainCount; i++) {
+			rainPositions[i * 3]     = (Math.random() - 0.5) * 110;
+			rainPositions[i * 3 + 1] = Math.random() * 75;
+			rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 110;
+		}
+		const rainGeo = new THREE.BufferGeometry();
+		rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+		const rainMat = new THREE.PointsMaterial({
+			color: 0xcbd5e1,
+			size: 0.35,
+			transparent: true,
+			opacity: 0.72
+		});
+		const rainPoints = new THREE.Points(rainGeo, rainMat);
+		rainPoints.visible = false;
+		scene.add(rainPoints);
+
+		// --- INNER ACTUATOR ---
+		const innerBodyGeo = new THREE.CylinderGeometry(0.7, 0.7, 1, 16);
+		innerBodyGeo.translate(0, 0.5, 0);
+		const innerRodGeo = new THREE.CylinderGeometry(0.4, 0.4, 1, 16);
+		innerRodGeo.translate(0, 0.5, 0);
+
+		const innerActuatorBody = new THREE.Mesh(innerBodyGeo, bodyMat);
+		const innerActuatorRod = new THREE.Mesh(innerRodGeo, rodMat);
+		panelAssembly.add(innerActuatorBody, innerActuatorRod);
+
+		const _inDir = new THREE.Vector3();
+		const _inUp = new THREE.Vector3(0, 1, 0);
+		const _inQuat = new THREE.Quaternion();
+
+		function spanInnerActuator(startPt, endPt) {
+			_inDir.subVectors(endPt, startPt);
+			const dist = _inDir.length();
+			if (dist < 0.001) return;
+			_inDir.normalize();
+			_inQuat.setFromUnitVectors(_inUp, _inDir);
+
+			const bodyLen = Math.min(4.2, dist * 0.55);
+			innerActuatorBody.position.copy(startPt);
+			innerActuatorBody.quaternion.copy(_inQuat);
+			innerActuatorBody.scale.set(1, bodyLen, 1);
+
+			innerActuatorRod.position.copy(startPt);
+			innerActuatorRod.quaternion.copy(_inQuat);
+			innerActuatorRod.scale.set(1, dist, 1);
+		}
+
+		const innerButtPos = new THREE.Vector3(0, 0.3, 8.5);
+		const frontMidTarget = new THREE.Vector3(0, 0.7, 2.5);
+
+		function updateInnerMechanism(deployAmount = 1) {
+			const t = THREE.MathUtils.clamp(deployAmount, 0, 1);
+			const d = 1 - t;
+
+			const xAngle = 0.63 + t * 0.62;
+			const zSpacing = (barLength * 0.5) * Math.sin(xAngle) * 0.85;
+
+			scissors.forEach(({ xPivot, armA, armB, panelHolder }, idx) => {
+				const isFront = idx % 2 === 1;
+				xPivot.position.z = (isFront ? 1 : -1) * zSpacing;
+
+				armA.rotation.x = xAngle;
+				armB.rotation.x = -xAngle;
+
+				// Steady, wobble-free panel alignment
+				panelHolder.position.y = 0.45 - t * 0.85;
+				panelHolder.rotation.x = -t * 0.55;
+			});
+
+			// Keep nozzles steady without wiggling
+			nozzleGroup.rotation.z = 0;
+
+			const tipPos = frontMidTarget.clone();
+			tipPos.y = 0.7 + d * 1.5;
+			spanInnerActuator(innerButtPos, tipPos);
+		}	
+
+		loadTrackerPart("./box_frame.obj", baseMat, {
+			scale: 0.1,
+			onLoad: (obj) => {
+				boxFrameObj = obj;
+				obj.position.set(0, 31.6, 0);
+				baseFramePos = obj.position.clone();
+				baseFrameQuat = obj.quaternion.clone();
+
+				panelAssembly.scale.setScalar(10);
+				panelAssembly.rotation.x = Math.PI / 2;
+				panelAssembly.position.set(0, 0, 40);
+				obj.add(panelAssembly);
+
+				updateInnerMechanism(1);
+			}
+		});
+
+		const bottomMount = new THREE.Vector3(0, 20.5, -2.0);
+		const topMountOffset = new THREE.Vector3(0, 90, 45);
+
+		const _dir = new THREE.Vector3();
+		const _up = new THREE.Vector3(0, 1, 0);
+		const _quat = new THREE.Quaternion();
+
+		function syncActuator(a, b) {
+			_dir.subVectors(b, a);
+			const len = _dir.length();
+			if (len < 0.001) return;
+			_dir.normalize();
+			_quat.setFromUnitVectors(_up, _dir);
+
+			const bodyLen = Math.min(8, len * 0.55);
+			actuatorBody.position.copy(a);
+			actuatorBody.quaternion.copy(_quat);
+			actuatorBody.scale.set(0.9, bodyLen, 0.9);
+
+			actuatorRod.position.copy(a);
+			actuatorRod.quaternion.copy(_quat);
+			actuatorRod.scale.set(0.5, len, 0.5);
+		}
+
+		// --- C++ TRACKER STATE MACHINE PORT ---
+		let currentMode = "MODE_MORNING_CLEAN";
+		let targetYaw = 0;
+		let targetTilt = 0.25;
+		let targetDeploy = 1;
+
+		let currentYaw = 0;
+		let currentTilt = 0.25;
+		let currentDeploy = 1;
+
+		let LDR = { topLeft: 500, bottomLeft: 500, topRight: 500, bottomRight: 500 };
+		const Tolerance = 35;
+
+		function updateLDRReadout() {
+			document.getElementById("ldr-readout").innerHTML =
+				`TL: ${Math.round(LDR.topLeft)} | TR: ${Math.round(LDR.topRight)}<br>` +
+				`BL: ${Math.round(LDR.bottomLeft)} | BR: ${Math.round(LDR.bottomRight)}`;
+		}
+
+		function setModeButtonUI(mode) {
+			document.querySelectorAll("#mode-buttons button").forEach(b => {
+				b.classList.toggle("active", b.dataset.mode === mode);
+			});
+		}
+
+		function applyTrackerState(extraNote = "") {
+			updateLDRReadout();
+
+			const avgTop = (LDR.topLeft + LDR.topRight) / 2;
+			const avgBottom = (LDR.bottomLeft + LDR.bottomRight) / 2;
+			const avgLeft = (LDR.topLeft + LDR.bottomLeft) / 2;
+			const avgRight = (LDR.topRight + LDR.bottomRight) / 2;
+
+			const diffVertical = avgTop - avgBottom;
+			const diffHorizontal = avgLeft - avgRight;
+
+			let actionLog = "";
+
+			if (currentMode === "MODE_STOW_WEATHER") {
+				targetDeploy = 0;
+				targetYaw = 0;
+				targetTilt = 0;
+				actionLog = "WEATHER STOW -> RAIN ACTIVE<br>RETRACT ACTUATOR -> FOLD & STOW";
+			} else if (currentMode === "MODE_STOW_NIGHT") {
+				targetDeploy = 0;
+				targetYaw = 0;
+				targetTilt = 0;
+				actionLog = "NIGHT MODE -> FOLD & STOW<br>LOW POWER MODE: ALL MOTORS OFF";
+			} else if (currentMode === "MODE_MORNING_CLEAN") {
+				targetDeploy = 1;
+				targetYaw = 0;
+				targetTilt = 0.28;
+				actionLog = "SPRAY NOZZLES ACTIVE -> WASHING PANELS<br>PUMP ON (2 CYCLES) -> READY";
+			} else if (currentMode === "MODE_TRACKING") {
+				targetDeploy = 1;
+				if (Math.abs(diffVertical) > Tolerance) {
+					targetTilt = THREE.MathUtils.clamp(diffVertical / 800, -0.35, 0.35);
+					actionLog += diffVertical > 0 ? "DAY TRACKING: TILT UP<br>" : "DAY TRACKING: TILT DOWN<br>";
+				} else {
+					targetTilt = 0;
+					actionLog += "DAY TRACKING: STOP ACTUATOR<br>";
+				}
+
+				if (Math.abs(diffHorizontal) > Tolerance) {
+					targetYaw = THREE.MathUtils.clamp(diffHorizontal / 800, -0.5, 0.5);
+					actionLog += diffHorizontal > 0 ? "TURN LEFT" : "TURN RIGHT";
+				} else {
+					targetYaw = 0;
+					actionLog += "STOP MOTOR";
+				}
+			}
+
+			const noteHtml = extraNote ? `<br><span style="color:#38bdf8">${extraNote}</span>` : "";
+			document.getElementById("status").innerHTML =
+				`<strong>Mode:</strong> ${currentMode}<br>${actionLog}${noteHtml}`;
+		}
+
+		// --- DRAGGABLE 2D SUN PLOT ---
+		const sunPad = document.getElementById("sun-pad");
+		const sunDot = document.getElementById("sun-dot");
+		let isDraggingSun = false;
+
+		function updateSunDotVisual(nx, ny) {
+			sunDot.style.left = `${THREE.MathUtils.clamp(nx, 0, 1) * 100}%`;
+			sunDot.style.top = `${THREE.MathUtils.clamp(ny, 0, 1) * 100}%`;
+		}
+
+		function setSunFromNormalized(nx, ny, autoSwitchTracking = true, extraNote = "") {
+			nx = THREE.MathUtils.clamp(nx, 0, 1);
+			ny = THREE.MathUtils.clamp(ny, 0, 1);
+
+			updateSunDotVisual(nx, ny);
+			sunLight.position.set((nx - 0.5) * 45, 22, (ny - 0.5) * 45);
+
+			const leftWeight = 1 - nx;
+			const rightWeight = nx;
+			const topWeight = 1 - ny;
+			const bottomWeight = ny;
+
+			LDR.topLeft     = 150 + 750 * leftWeight * topWeight;
+			LDR.topRight    = 150 + 750 * rightWeight * topWeight;
+			LDR.bottomLeft  = 150 + 750 * leftWeight * bottomWeight;
+			LDR.bottomRight = 150 + 750 * rightWeight * bottomWeight;
+
+			if (autoSwitchTracking && currentMode !== "MODE_TRACKING") {
+				currentMode = "MODE_TRACKING";
+				setModeButtonUI("MODE_TRACKING");
+			}
+			applyTrackerState(extraNote);
+		}
+
+		function handleSunPadPointer(e) {
+			const rect = sunPad.getBoundingClientRect();
+			const nx = (e.clientX - rect.left) / rect.width;
+			const ny = (e.clientY - rect.top) / rect.height;
+			setSunFromNormalized(nx, ny, true);
+		}
+
+		sunPad.addEventListener("pointerdown", (e) => {
+			isDraggingSun = true;
+			sunPad.setPointerCapture(e.pointerId);
+			handleSunPadPointer(e);
+		});
+		sunPad.addEventListener("pointermove", (e) => {
+			if (!isDraggingSun) return;
+			handleSunPadPointer(e);
+		});
+		sunPad.addEventListener("pointerup", () => { isDraggingSun = false; });
+		sunPad.addEventListener("pointercancel", () => { isDraggingSun = false; });
+
+		// --- FULL DAY/NIGHT MODE SEQUENCE ---
+		// Total loop = 36 seconds:
+		// 00..06s : Morning Clean (spraying, morning light)
+		// 06..14s : Morning-to-Midday Tracking (sun moves left -> center, day light)
+		// 14..20s : Weather Stow (rain shower, panels stow)
+		// 20..28s : Afternoon Tracking (rain clears, sun moves center -> right, day light)
+		// 28..36s : Night Stow (dusk -> night, panels stow)
+		const CYCLE_DURATION = 36;
+		let dayNightCycleEnabled = false;
+		let cycleElapsed = 0;
+		let lastCyclePhaseKey = "";
+		let isNightScene = false;
+		let isRainScene = false;
+
+		function applyEnvironmentState(env) {
+			isNightScene = env === "NIGHT";
+			isRainScene = env === "RAIN";
+
+			if (env === "RAIN") {
+				scene.background.lerp(rainBg, 0.08);
+				scene.fog.color.copy(scene.background);
+				sunLight.intensity = 0.55;
+				ambientLight.intensity = 0.5;
+				hemiLight.intensity = 0.55;
+				groundMat.color.setHex(0x2d5a1b);
+			} else if (env === "NIGHT") {
+				scene.background.lerp(nightBg, 0.08);
+				scene.fog.color.copy(scene.background);
+				sunLight.intensity = 0.15;
+				ambientLight.intensity = 0.22;
+				hemiLight.intensity = 0.22;
+				groundMat.color.setHex(0x162b12);
+			} else {
+				// DAY / MORNING
+				scene.background.lerp(dayBg, 0.08);
+				scene.fog.color.copy(scene.background);
+				sunLight.intensity = env === "MORNING" ? 1.05 : 1.45;
+				ambientLight.intensity = 0.65;
+				hemiLight.intensity = 0.85;
+				groundMat.color.setHex(0x3f7d20);
+			}
+		}
+
+		function stepStoryCycle(dt) {
+			cycleElapsed = (cycleElapsed + dt) % CYCLE_DURATION;
+			const t = cycleElapsed;
+
+			if (t < 6) {
+				if (lastCyclePhaseKey !== "CLEAN") {
+					lastCyclePhaseKey = "CLEAN";
+					currentMode = "MODE_MORNING_CLEAN";
+					setModeButtonUI(currentMode);
+					applyTrackerState("Cycle 1/5: Morning Clean");
+				}
+				applyEnvironmentState("MORNING");
+			} else if (t < 14) {
+				const p = (t - 6) / 8; // 0 -> 1
+				const nx = THREE.MathUtils.lerp(0.15, 0.5, p);
+				const ny = THREE.MathUtils.lerp(0.25, 0.45, p);
+				if (currentMode !== "MODE_TRACKING") {
+					currentMode = "MODE_TRACKING";
+					setModeButtonUI(currentMode);
+				}
+				setSunFromNormalized(nx, ny, false, "Cycle 2/5: Morning Tracking");
+				applyEnvironmentState("DAY");
+			} else if (t < 20) {
+				if (lastCyclePhaseKey !== "RAIN") {
+					lastCyclePhaseKey = "RAIN";
+					currentMode = "MODE_STOW_WEATHER";
+					setModeButtonUI(currentMode);
+					applyTrackerState("Cycle 3/5: Rain Shower -> Weather Stow");
+				}
+				applyEnvironmentState("RAIN");
+			} else if (t < 28) {
+				const p = (t - 20) / 8; // 0 -> 1
+				const nx = THREE.MathUtils.lerp(0.5, 0.88, p);
+				const ny = THREE.MathUtils.lerp(0.45, 0.65, p);
+				if (currentMode !== "MODE_TRACKING") {
+					currentMode = "MODE_TRACKING";
+					setModeButtonUI(currentMode);
+				}
+				setSunFromNormalized(nx, ny, false, "Cycle 4/5: Skies Clear -> Tracking");
+				applyEnvironmentState("DAY");
+			} else {
+				if (lastCyclePhaseKey !== "NIGHT") {
+					lastCyclePhaseKey = "NIGHT";
+					currentMode = "MODE_STOW_NIGHT";
+					setModeButtonUI(currentMode);
+					applyTrackerState("Cycle 5/5: Nightfall -> Night Stow");
+				}
+				applyEnvironmentState("NIGHT");
+			}
+		}
+
+		document.querySelectorAll("#mode-buttons button").forEach((btn) => {
+			btn.addEventListener("click", () => {
+				dayNightCycleEnabled = false;
+				cycleBtn.textContent = "Day/Night Cycle: OFF";
+				cycleBtn.classList.remove("cycle-on");
+
+				currentMode = btn.dataset.mode;
+				setModeButtonUI(currentMode);
+				applyTrackerState();
+			});
+		});
+
+		const cycleBtn = document.getElementById("day-night-toggle");
+		cycleBtn.addEventListener("click", () => {
+			dayNightCycleEnabled = !dayNightCycleEnabled;
+			cycleBtn.textContent = `Day/Night Cycle: ${dayNightCycleEnabled ? "ON" : "OFF"}`;
+			cycleBtn.classList.toggle("cycle-on", dayNightCycleEnabled);
+			if (dayNightCycleEnabled) {
+				cycleElapsed = 0;
+				lastCyclePhaseKey = "";
+			}
+		});
+
+		document.querySelectorAll("#sun-buttons button").forEach((btn) => {
+			btn.addEventListener("click", () => {
+				dayNightCycleEnabled = false;
+				cycleBtn.textContent = "Day/Night Cycle: OFF";
+				cycleBtn.classList.remove("cycle-on");
+
+				const dir = btn.dataset.sun;
+				if (dir === "CENTER") setSunFromNormalized(0.5, 0.5, true);
+				if (dir === "TOP_LEFT") setSunFromNormalized(0.15, 0.15, true);
+				if (dir === "BOTTOM_RIGHT") setSunFromNormalized(0.85, 0.85, true);
+			});
+		});
+
+		applyTrackerState();
+
+		const clock = new THREE.Clock();
+
+		function animate() {
+			requestAnimationFrame(animate);
+			const dt = Math.min(clock.getDelta(), 0.05);
+
+			if (dayNightCycleEnabled) {
+				stepStoryCycle(dt);
+			} else {
+				if (currentMode === "MODE_STOW_WEATHER") {
+					applyEnvironmentState("RAIN");
+				} else if (currentMode === "MODE_STOW_NIGHT") {
+					applyEnvironmentState("NIGHT");
+				} else {
+					applyEnvironmentState("DAY");
+				}
+			}
+
+			// Cleaning water spray during MODE_MORNING_CLEAN (panels/nozzles stay steady)
+			const isCleaning = currentMode === "MODE_MORNING_CLEAN";
+			sprayPoints.visible = isCleaning;
+			if (isCleaning) {
+				const posAttr = sprayGeo.getAttribute("position");
+				for (let i = 0; i < sprayCount; i++) {
+					posAttr.array[i * 3]     += sprayVelocities[i * 3];
+					posAttr.array[i * 3 + 1] += sprayVelocities[i * 3 + 1];
+					posAttr.array[i * 3 + 2] += sprayVelocities[i * 3 + 2];
+
+					if (posAttr.array[i * 3 + 1] < -5.5 || posAttr.array[i * 3 + 2] > 9.5) {
+						resetSprayParticle(i, i);
+					}
+				}
+				posAttr.needsUpdate = true;
+			}
+
+			// Rain animation during MODE_STOW_WEATHER
+			const isRaining = currentMode === "MODE_STOW_WEATHER";
+			rainPoints.visible = isRaining;
+			if (isRaining) {
+				const rAttr = rainGeo.getAttribute("position");
+				for (let i = 0; i < rainCount; i++) {
+					rAttr.array[i * 3]     -= 0.12;
+					rAttr.array[i * 3 + 1] -= 1.35;
+					if (rAttr.array[i * 3 + 1] < 0) {
+						rAttr.array[i * 3]     = (Math.random() - 0.5) * 110;
+						rAttr.array[i * 3 + 1] = 75;
+						rAttr.array[i * 3 + 2] = (Math.random() - 0.5) * 110;
+					}
+				}
+				rAttr.needsUpdate = true;
+			}
+
+			const ease = 0.05;
+			currentYaw += (targetYaw - currentYaw) * ease;
+			currentTilt += (targetTilt - currentTilt) * ease;
+			currentDeploy += (targetDeploy - currentDeploy) * ease;
+
+			updateInnerMechanism(currentDeploy);
+
+			if (topGearObj) {
+				topGearObj.rotation.z = currentYaw;
+			}
+			if (shaftGearObj) {
+				shaftGearObj.rotation.z = 1 - currentYaw * 6;
+			}
+
+			if (boxFrameObj && baseFramePos && baseFrameQuat) {
+				const gearCenter = new THREE.Vector3(0, 30, 0);
+
+				boxFrameObj.position.copy(baseFramePos);
+				boxFrameObj.quaternion.copy(baseFrameQuat);
+
+				// 1. Pan left/right with the top gear
+				rotateAroundPoint(boxFrameObj, gearCenter, new THREE.Vector3(0, 1, 0), currentYaw);
+
+				// 2. Keep the hinge aligned with the panned gear, then tilt up/down
+				const activePivot = pivotPoint.clone().sub(gearCenter).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentYaw).add(gearCenter);
+				rotateAroundPoint(boxFrameObj, activePivot, new THREE.Vector3(1, 0, 0), currentTilt);
+
+				boxFrameObj.updateMatrixWorld(true);
+
+				const topMountWorld = topMountOffset.clone().applyMatrix4(boxFrameObj.matrixWorld);
+				syncActuator(bottomMount, topMountWorld);
+			}
+			
+			controls.update();
+			renderer.render(scene, camera);
+		}
+		animate();
+	</script>
+</body>
+</html>
