@@ -165,7 +165,6 @@
 		const bodyMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.4, roughness: 0.5 });
 		const rodMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.25 });
 
-		// Outer main tilt actuator
 		const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 16);
 		cylGeo.translate(0, 0.5, 0);
 		const actuatorBody = new THREE.Mesh(cylGeo, bodyMat);
@@ -180,7 +179,6 @@
 			obj.rotateOnWorldAxis(axis, angle);
 		}
 
-		// --- 4 PANELS MOUNTED ON 4 X-SCISSOR LINKAGES (8 BARS) + INNER ACTUATOR ---
 		const panelAssembly = new THREE.Group();
 		const panelMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, metalness: 0.45, roughness: 0.3 });
 		const panelTrimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.6, roughness: 0.35 });
@@ -222,7 +220,6 @@
 			scissors.push({ xPivot, armA, armB, panelHolder });
 		});
 
-		// --- STATIC CLEANING NOZZLES + WATER SPRAY PARTICLES ---
 		const nozzleGroup = new THREE.Group();
 		const nozzleMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.7, roughness: 0.3 });
 		const tipMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.5, roughness: 0.2 });
@@ -248,7 +245,6 @@
 		});
 		panelAssembly.add(nozzleGroup);
 
-		// Water spray droplets for Morning Clean
 		const sprayCount = 240;
 		const sprayPositions = new Float32Array(sprayCount * 3);
 		const sprayVelocities = new Float32Array(sprayCount * 3);
@@ -282,7 +278,6 @@
 		sprayPoints.visible = false;
 		panelAssembly.add(sprayPoints);
 
-		// --- RAIN PARTICLES FOR WEATHER STOW ---
 		const rainCount = 900;
 		const rainPositions = new Float32Array(rainCount * 3);
 		for (let i = 0; i < rainCount; i++) {
@@ -302,7 +297,6 @@
 		rainPoints.visible = false;
 		scene.add(rainPoints);
 
-		// --- INNER ACTUATOR ---
 		const innerBodyGeo = new THREE.CylinderGeometry(0.7, 0.7, 1, 16);
 		innerBodyGeo.translate(0, 0.5, 0);
 		const innerRodGeo = new THREE.CylinderGeometry(0.4, 0.4, 1, 16);
@@ -350,12 +344,10 @@
 				armA.rotation.x = xAngle;
 				armB.rotation.x = -xAngle;
 
-				// Steady, wobble-free panel alignment
 				panelHolder.position.y = 0.45 - t * 0.85;
 				panelHolder.rotation.x = -t * 0.55;
 			});
-
-			// Keep nozzles steady without wiggling
+			
 			nozzleGroup.rotation.z = 0;
 
 			const tipPos = frontMidTarget.clone();
@@ -404,7 +396,6 @@
 			actuatorRod.scale.set(0.5, len, 0.5);
 		}
 
-		// --- C++ TRACKER STATE MACHINE PORT ---
 		let currentMode = "MODE_MORNING_CLEAN";
 		let targetYaw = 0;
 		let targetTilt = 0.25;
@@ -481,7 +472,6 @@
 				`<strong>Mode:</strong> ${currentMode}<br>${actionLog}${noteHtml}`;
 		}
 
-		// --- DRAGGABLE 2D SUN PLOT ---
 		const sunPad = document.getElementById("sun-pad");
 		const sunDot = document.getElementById("sun-dot");
 		let isDraggingSun = false;
@@ -534,13 +524,6 @@
 		sunPad.addEventListener("pointerup", () => { isDraggingSun = false; });
 		sunPad.addEventListener("pointercancel", () => { isDraggingSun = false; });
 
-		// --- FULL DAY/NIGHT MODE SEQUENCE ---
-		// Total loop = 36 seconds:
-		// 00..06s : Morning Clean (spraying, morning light)
-		// 06..14s : Morning-to-Midday Tracking (sun moves left -> center, day light)
-		// 14..20s : Weather Stow (rain shower, panels stow)
-		// 20..28s : Afternoon Tracking (rain clears, sun moves center -> right, day light)
-		// 28..36s : Night Stow (dusk -> night, panels stow)
 		const CYCLE_DURATION = 36;
 		let dayNightCycleEnabled = false;
 		let cycleElapsed = 0;
@@ -590,7 +573,7 @@
 				}
 				applyEnvironmentState("MORNING");
 			} else if (t < 14) {
-				const p = (t - 6) / 8; // 0 -> 1
+				const p = (t - 6) / 8;
 				const nx = THREE.MathUtils.lerp(0.15, 0.5, p);
 				const ny = THREE.MathUtils.lerp(0.25, 0.45, p);
 				if (currentMode !== "MODE_TRACKING") {
@@ -608,7 +591,7 @@
 				}
 				applyEnvironmentState("RAIN");
 			} else if (t < 28) {
-				const p = (t - 20) / 8; // 0 -> 1
+				const p = (t - 20) / 8;
 				const nx = THREE.MathUtils.lerp(0.5, 0.88, p);
 				const ny = THREE.MathUtils.lerp(0.45, 0.65, p);
 				if (currentMode !== "MODE_TRACKING") {
@@ -684,7 +667,6 @@
 				}
 			}
 
-			// Cleaning water spray during MODE_MORNING_CLEAN (panels/nozzles stay steady)
 			const isCleaning = currentMode === "MODE_MORNING_CLEAN";
 			sprayPoints.visible = isCleaning;
 			if (isCleaning) {
@@ -701,7 +683,6 @@
 				posAttr.needsUpdate = true;
 			}
 
-			// Rain animation during MODE_STOW_WEATHER
 			const isRaining = currentMode === "MODE_STOW_WEATHER";
 			rainPoints.visible = isRaining;
 			if (isRaining) {
@@ -738,10 +719,8 @@
 				boxFrameObj.position.copy(baseFramePos);
 				boxFrameObj.quaternion.copy(baseFrameQuat);
 
-				// 1. Pan left/right with the top gear
 				rotateAroundPoint(boxFrameObj, gearCenter, new THREE.Vector3(0, 1, 0), currentYaw);
 
-				// 2. Keep the hinge aligned with the panned gear, then tilt up/down
 				const activePivot = pivotPoint.clone().sub(gearCenter).applyAxisAngle(new THREE.Vector3(0, 1, 0), currentYaw).add(gearCenter);
 				rotateAroundPoint(boxFrameObj, activePivot, new THREE.Vector3(1, 0, 0), currentTilt);
 
